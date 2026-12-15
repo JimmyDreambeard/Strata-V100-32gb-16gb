@@ -2530,6 +2530,8 @@ std::string conversation_disk_identity_key(const Options& o, const strata::core:
         put_path("native_dense" + std::to_string(i), o.native_dense_gguf[i]);
     put_path("mtp", o.mtp);
     putn("mtp_on", o.mtp.empty() ? 0 : 1);
+    // Older MTP snapshots can contain stale eligible K/V after a terminal window.
+    if (!o.mtp.empty()) putn("mtp_terminal_kv", 1);
     putn("mtp_window", (long long) o.mtp_window);
     // --dflash2: the drafter's checkpoint and block size are part of the run's identity (a different drafter changes
     // the drafts, never the tokens, but a cache built beside another one must not be reused blindly)
@@ -10938,6 +10940,8 @@ int main(int argc, char** argv) {
                     {"keep_canonical", o.keep_canonical}, {"no_fused_gr", o.no_fused_gr},
                     {"no_fast_attn", o.no_fast_attn}, {"no_fused_gdn", o.no_fused_gdn},
                     {"no_fast_select", o.no_fast_select}, {"vision", o.vision}};
+                // SAVE/RESTORE has its own identity, separate from the conversation disk store.
+                if (!o.mtp.empty()) c.switches.emplace_back("mtp_terminal_kv", 1);
                 config_fp = strata::core::session_config_fingerprint(c);
             }
             id.model = *model_fp;
@@ -18113,10 +18117,19 @@ int main(int argc, char** argv) {
                 // commit, outv[a] is its row 0) - the drafts extend it on the device as the verify rows will
                 if (use_mtp && hist_n > 0 && mtp.coupled() && !eos && produced_n < max_new)
                     mtp.set_draft_history(consumed.data(), (int64_t) consumed.size(), outv[(size_t) a]);
-                const bool drafted = d2.on ? (eos || produced_n >= max_new || d2_block(outv[(size_t) a], p + a + 1))
-                                            : (!use_mtp || eos || produced_n >= max_new ||
-                                               mtp.draft(T, outv.data(), p, a, drafts.data(), err, dprob.data(),
-                                                         (float) req_spec_min_p));
+                bool drafted = true;
+                if (d2.on) {
+                    drafted = eos || produced_n >= max_new || d2_block(outv[(size_t) a], p + a + 1);
+                } else if (use_mtp) {
+                    if (!eos && produced_n < max_new) {
+                        drafted = mtp.draft(T, outv.data(), p, a, drafts.data(), err, dprob.data(),
+                                            (float) req_spec_min_p);
+                    } else {
+                        drafted = strata::program::draft_kv::finish_serial_window(
+                            req_ckpt && (o.prompt_cache > 0 || disk_enabled), merged, a + 1,
+                            [&](int kept) { return mtp.prefill(ver.final_R_all(), outv.data(), kept, p, err); });
+                    }
+                }
                 {
                     const Clock::time_point tw3 = Clock::now();
                     auto msd = [](Clock::time_point a0, Clock::time_point b0) { return std::chrono::duration<double, std::milli>(b0 - a0).count(); };

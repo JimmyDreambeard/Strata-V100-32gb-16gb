@@ -154,11 +154,24 @@ above start below 60 C or 61 C. See
 [the benchmark report](../benchmarks/2026-12-07-q4lite-batched-prefill.md) for the method and numbers.
 `STRATA_MMQ_KQ=1` (the K-quant MMQ prompt kernels) measured within noise of the FP16 path on this card.
 
-- **MTP is off in the profile.** The Q2_0 drafter loads and drafts, but its VRAM takes 759 expert slots
-  from the cache and the net decode is slower (45.5 against 58.5 tok/s). A larger card or a pruned drafter
-  could change that; it was not measured here.
-- **Vision is not enabled.** `mmproj-F16.gguf` is downloaded, but the fork's 0.1.45 `strata-vision` reader
-  has not been validated with Qwen4's `qwen3vl_merger` projector. Text only.
+- **MTP is off in the profile.** The Q2_0 drafter loads and drafts, but its VRAM takes expert-cache slots
+  from the cache and the net decode is slower overall; it measured up to +19% decode at 8.8K on a 16 GB
+  card but cost 8-10% prefill, so the recommended profile keeps it off. See
+  [the 2026-12-15 tuning report](../benchmarks/2026-12-15-qwen4-v100-speed-tuning.md).
+- **Vision is enabled on the CPU.** `mmproj-BF16.gguf` with the fork's own-tower `strata-vision`
+  (`qwen3vl_merger`) loads on the CPU in ~0.7 s and was validated on a text+image request with this
+  Qwen4 pack (`images on` in `/health`). It adds no per-token GPU cost.
+- **V100 32 GB / setup.py note (issue #149).** `setup.py` and the default `Dockerfile` target the
+  `flash_next` geometry and omit `sm_70` from `CUDA_ARCHITECTURES`; they are not a Qwen4 Docker install
+  path in this fork. Build the engine explicitly with `-DSTRATA_GEOMETRY=q4_lite
+  -DCMAKE_CUDA_ARCHITECTURES=70` as shown above (or add those build args to the image), prepare the trunk
+  and pack with the commands above, and start `serve.server` with `docs/qwen4-35b-a3b-v100.json`.
+  `--native-dense-gguf` must name the trunk view and `--ple-gguf` must name shard 2
+  (`per_layer_token_embd.weight`); do not pass the PLE shard as a dense shard.
+- **Decode/prefill tuning on PCIe x4.** Add `STRATA_ADAPT_OVERLAP=1`, the prompt CPU share
+  (`STRATA_PREFILL_CPU_SHARE=auto`, `CPU_SHARE_MAX=32768`, `STREAM_MIN=32768`, `LOAN_EXACT=1`),
+  `STRATA_PREFILL_PROMOTE=2048`, and `--suffix-draft 3` for the largest gains on a Gen3 x4 link; the
+  2026-12-15 report has the measured tables and rejected arms (DFlash2, MTP, explicit PCIe shares).
 - The link is PCIe 3.0 x4 (2.9 GB/s measured); the expert streaming share and the prefill rates are for
   that link. A x16 slot will read prompts faster.
 - The model's own sampling defaults are in the config (temperature 1.0, top_p 0.95, top_k 20); the

@@ -113,6 +113,48 @@ MoE/MTP issue, LayerScope, DAOP, ExpertFlow, Strata-vs-llama.cpp, TensorFold.
 - **TensorFold** (<http://tensorfold.dev/>): native Zig Metal/CUDA engine; no Qwen4 engram/DFlash
   V100 path comparable to this fork.
 
+## Follow-up iteration: open PR / issue triage and rebuilt benchmark
+
+- **PR #157 / issue #156 (serial MTP stale draft KV):** integrated into this branch.
+  `draft_kv_plan.hpp` adds `finish_serial_window`, `generate.cpp` rebuilds terminal draft KV
+  before prefix reuse and invalidates old MTP cache identities, and
+  `tests/program/terminal_draft_kv_test.cpp` builds and passes (`rc=0`).
+- **Issue #152 (QFUSE corruption on V100/Q6_K):** verified on the rebuilt engine with the
+  issue-style short-read path (`--short-read 8192 --prefill 2048 --max-context 8192 --kv fp16`,
+  `STRATA_QFUSE=1`, no MTP, suffix drafts 0): a 45-token prompt produced a coherent 256-token
+  reasoning/answer response. The fix is the `Verifier::commit` condition matching
+  `record_window`'s `!g_qfuse()` one-token self-commit rule; QFUSE no longer drops recurrent
+  state updates on T=1 windows.
+- **Issue #149 (Qwen4 support / Docker question):** `docs/QWEN4_35B_A3B_V100.md` now states
+  the exact `q4_lite`/`sm_70` build requirements, the `--native-dense-gguf` trunk-view and
+  `--ple-gguf` shard-2 rules, the fact that this fork's `setup.py`/default Dockerfile target
+  `flash_next` rather than Qwen4, and the validated CPU vision setup.
+- **Upstream PRs triaged:** ported the applicable #9774 `dense_f32_min_t` Qwen4 shapes
+  (`8192x2048`, `4096x2048`) and parity entries (Pascal opt-in; no V100 effect because
+  `STRATA_DENSE_F32` is cc 60-69 only). #9752/#9798 target the newer standalone `engine/` tree;
+  #9778 is TUI draft selection; #9651 needs an external PHOTON adapter; #9580 covers IQ-format
+  EXPDEC tiles (not this pack's Q4_K/Q5_K/Q6_K experts); #9900 is multi-GPU TP. None were
+  directly portable to this fork without duplicating the new engine.
+- **Issue #159 (4xV100 NVLink tensor parallel/P2P):** not resolved here. The fork's
+  `--peer-device` path already enables and copy-tests P2P (`p2p_copies_data`), while the
+  layer-split prompt helper deliberately uses the mapped-host route; full NVLink tensor
+  parallel and mesh signaling need multi-GPU NVLink hardware to implement and validate.
+
+Rebuilt binary full 64K re-run (`bench/results/2026-12-15-qwen4-final-v2-64k/matrix.json`,
+64 greedy tokens, seed 42):
+
+| Prompt | Final v2 prefill | Final v2 decode |
+| ---: | ---: | ---: |
+| 4,156 | 984.1 | 53.2 |
+| 4,390 | 1,048.5 | 63.5 |
+| 8,801 | 1,444.6 | 66.1 |
+| 29,512 | 1,927.7 | 57.8 |
+| 65,536 | 2,166.3 | 69.1 |
+
+Mean prefill **1,514.2 tok/s** (+17.0% over the overlap-only 1,293.9; +27.3% over the original
+direct 1,189.8); mean decode **61.9 tok/s**, matching the prior run within per-row noise
+(individual rows vary with adaptive cache state and thermal headroom).
+
 ## Remaining ceiling
 
 PCIe Gen3 x4 (2.9 GB/s) is still the hardware limit for expert/prompt transfers; x16 is the

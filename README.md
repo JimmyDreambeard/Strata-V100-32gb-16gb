@@ -6,7 +6,7 @@ Strata is an open-source local runtime for [Qwen3.8-Flash-Next](https://huggingf
 
 > **Huge credit to Niko ([@Niko1221](https://github.com/Niko1221)) and the original Strata contributors.** This project builds on their work: Strata's model runtime, architecture, features, and the work that made running this model locally possible all come from the upstream project. The V100 fork would not exist without that foundation. Thank you for making it possible, and for continuing to develop Strata.
 
-## About this fork — Strata-V100
+## About this fork — Strata-V100 with backport of PR #3207
 
 Strata-V100 is a hardware-focused fork of [Strata](https://github.com/Niko1221/Strata), adapted to run efficiently on NVIDIA Tesla V100 GPUs.
 

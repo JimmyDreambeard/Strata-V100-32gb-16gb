@@ -6,6 +6,42 @@ Strata is an open-source local runtime for [Qwen3.8-Flash-Next](https://huggingf
 
 > **Huge credit to Niko ([@Niko1221](https://github.com/Niko1221)) and the original Strata contributors.** This project builds on their work: Strata's model runtime, architecture, features, and the work that made running this model locally possible all come from the upstream project. The V100 fork would not exist without that foundation. Thank you for making it possible, and for continuing to develop Strata.
 
+## About this fork — Strata-V100
+
+Strata-V100 is a hardware-focused fork of [Strata](https://github.com/Niko1221/Strata), adapted to run efficiently on NVIDIA Tesla V100 GPUs.
+
+It maintains the V100-specific CUDA engine integration, multi-GPU configuration and serving adaptations developed for local inference, with a particular focus on running large Mixture-of-Experts models such as Qwen3.8-Flash-Next.
+
+### Key differences from upstream Strata
+
+**1. NVIDIA Tesla V100 support and optimisation**
+- V100-compatible CUDA engine integration.
+- Multi-GPU execution across dual Tesla V100 cards.
+- Hardware-specific configuration and serving adaptations for systems with limited VRAM and substantial host-memory requirements.
+- Optimisations aimed at making large MoE models practical on older-generation NVIDIA hardware.
+
+**2. Improved reasoning and tool-call reliability**
+
+This fork backports the literal thinking guard from upstream Strata PR #3207 into the V100 codebase.
+
+This addresses an intermittent failure in which a model terminates generation while still inside its reasoning phase, before producing an answer or tool call. Previously, this could result in empty or incomplete responses being returned to clients such as Hermes Agent.
+
+The backported implementation adds:
+- Detection of generation stopping inside an unfinished thinking block.
+- Bounded continuation attempts that close the reasoning block and allow the model to resume.
+- Literal stop-marker write-back, preserving text that would otherwise be consumed as a control token.
+- Parser recovery when a textual thinking marker is incorrectly interpreted as a genuine closing marker.
+- Retry limits and safeguards against reasoning loops.
+- Diagnostic logging, response metadata and Prometheus counters for detected occurrences.
+
+The guard can be enabled per model using `literal_think_guard: true` in the Strata model configuration.
+
+### Development approach
+
+The aim is to retain compatibility with the upstream Strata serving architecture while maintaining the hardware-specific changes needed for Tesla V100 systems and selectively backporting useful upstream reliability improvements.
+
+The fork is tested against the V100 deployment environment, rather than assuming that changes validated on newer GPU architectures will behave identically on V100 hardware.
+
 [Upstream Strata](https://github.com/Niko1221/Strata) · [Issues](https://github.com/jmnargi/Strata-V100/issues) · [Pull requests](https://github.com/jmnargi/Strata-V100/pulls) · [Discussions](https://github.com/jmnargi/Strata-V100/discussions)
 
 **Languages:** [English](README.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md) · [日本語](README.ja.md) · [Português (Brasil)](README.pt-BR.md) · [简体中文](README.zh-CN.md)
